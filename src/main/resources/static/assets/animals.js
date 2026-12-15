@@ -319,6 +319,9 @@ async function animalWorkbench(session) {
         async (_input,images)=>{await postFiles(archivePath+"/"+id+"/photos",null,images);await show(id);message("照片已添加，等待设置可见性");});
 
       const health=panel(extra,"已审核医疗记录");
+      const vaccinePlan=panel(health,"后续接种计划");
+      const vaccines=await api(ani+"/reminders/vaccines?animal="+id);
+      table(vaccinePlan,["疫苗","最近接种","计划日期"],vaccines.slice(0,50).map(row=>[row.vaccine_name ?? row.medical_title,date(row.medical_time),row.due_date]));
       records(health,archivePath+"/"+id+"/medical",["事项","类别","医疗日期","治疗结果","下次到期"],row=>
         [row.medicalTitle,medicalLabels[row.medicalType],date(row.medicalTime),row.treatmentResult,row.nextDueDate]);
       if (manager || has("care:create")) {
@@ -391,7 +394,10 @@ async function animalWorkbench(session) {
       [{name:"abnormal",label:"异常筛选",options:[["","全部"],[true,"异常"],[false,"正常"]]}]);
   }
 
-  await open(routeOptions().get("tab") || "archives");
+  const requestedAnimal = routeOptions().get("animal");
+  await open(routeOptions().get("tab") || "archives",requestedAnimal && /^[1-9][0-9]*$/.test(requestedAnimal)
+    ? {id:Number(requestedAnimal)} : {});
+  if (requestedAnimal) find("#archive-detail")?.scrollIntoView({block:"start"});
 }
 
 (async () => {
@@ -401,4 +407,3 @@ async function animalWorkbench(session) {
     else await publicAnimalsPage(session);
   } catch (error) { message(error.message,true); }
 })();
-
