@@ -238,6 +238,22 @@ class D5AdoptionIntegrationTest {
         }
         assertEquals(2,uploads.size());
         assertEquals(1,relationState(relation));
+
+        String timeline="/api/admin/animals/"+animal+"/timeline";
+        substitute.browser().get(timeline).expect(403);
+        independent.browser().get(timeline+"?kind=unknown").expect(400);
+        independent.browser().get(timeline+"?page=0").expect(400);
+        var records=independent.browser().get(timeline).expect(200).get("items");
+        assertTrue(records.toString().contains("正式领养"));
+        assertTrue(records.toString().contains("资质初审"));
+        var visits=independent.browser().get(timeline+"?kind=follow").expect(200).get("items");
+        assertEquals(1,visits.size());
+        assertEquals(task,visits.get(0).get("source_id").asLong());
+        assertTrue(visits.get(0).get("detail").asText().contains("合成回访内容"));
+        giveBack(relation).expect(200);
+        var ended=independent.browser().get(timeline).expect(200).get("items").toString();
+        assertTrue(ended.contains("退养"));
+        assertTrue(ended.contains("合成回访内容"));
     }
 
     @Test
