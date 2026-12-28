@@ -7,7 +7,7 @@ const assets=path.join(__dirname,'../../main/resources/static/assets');
 class Element {
   constructor(tag,value='') {
     this.tag=tag;this.textContent=value??'';this.children=[];this.attributes={};this.listeners={};this.value='';
-    this.classList={add:()=>{},remove:()=>{},toggle:()=>{}};this.style={};this.disabled=false;
+    this.classList={add:()=>{},remove:()=>{},toggle:()=>{}};this.style={setProperty(k,v){this[k]=v;}};this.disabled=false;
   }
   append(...nodes) { for(const n of nodes){if(n instanceof Element)n.parentElement=this;this.children.push(n);} }
   prepend(...nodes){for(const n of nodes)if(n instanceof Element)n.parentElement=this;this.children.unshift(...nodes);}
@@ -133,4 +133,22 @@ test('stocktake saves filled counts together without turning untouched blanks in
   assert.equal(JSON.stringify(writes[0].data),JSON.stringify({items:[{batchId:11,quantity:'0'}]}));
   assert.equal(lines[1].actual_quantity,null);
   await assert.rejects(view.actions.find(n=>n.textContent==='保存并提交审核').work(),/未填写/);
+});
+
+test('dashboard keeps nonzero minutes and displays zero service explicitly',()=>{
+  const view=context('admin');
+  view.run('operations.js');
+  assert.equal(view.c.serviceDuration(4320),'72 小时');
+  assert.equal(view.c.serviceDuration(4335),'72 小时 15 分钟');
+  assert.equal(view.c.serviceDuration(45),'45 分钟');
+  assert.equal(view.c.serviceDuration(0),'0 分钟');
+});
+
+test('dashboard distinguishes missing conversion samples from zero percent',()=>{
+  const view=context('admin');
+  view.run('operations.js');
+  const box=view.c.monthlyTable([['2026-01',0,1,null,0,0],['2026-02',2,0,0,85,12.5]]);
+  const rows=walk(box).filter(x=>x.tag==='tr');
+  assert.match(content(rows[1]),/—/);
+  assert.match(content(rows[2]),/0%.*1 小时 25 分钟.*12.50/);
 });

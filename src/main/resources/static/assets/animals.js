@@ -162,6 +162,8 @@ async function animalWorkbench(session) {
   const has=permission=>session.permissions.includes("animal:"+permission);
   const admin=session.roles.includes("ADMIN");
   const manager=admin && has("archive:manage");
+  const canTrace=manager && has("internal:read") && ["case:read","home-visit:assign","relation:manage","followup:manage"]
+    .every(key=>session.permissions.includes("adoption:"+key));
   const screens=[
     ["archives","站内动物档案",has("internal:read"),archivesScreen],
     ["rescue-form","救助建档申请",has("rescue:submit"),rescueForm],
@@ -273,18 +275,88 @@ async function animalWorkbench(session) {
     }
   }
 
+  function historyButton(id) {
+    return action("全程记录",async()=>showTimeline(await api(archivePath+"/"+id)),"button small");
+  }
+
+  function showTimeline(item) {
+    const dialog=text("dialog",null,"animal-timeline");
+    dialog.setAttribute("aria-labelledby","timeline-title");
+    const top=text("header"), heading=text("div");
+    const title=text("h2",item.animalName+" · 全程记录");
+    title.id="timeline-title";
+    heading.append(title,text("p",[item.animalNo,item.breed||item.species,
+      item.estimatedAgeMonths==null?"建档月龄未知":"建档时约 "+item.estimatedAgeMonths+" 个月",life[item.status]].join("　·　")));
+    top.append(heading,action("关闭",()=>dialog.close()));
+    const filters=buttons(), events=text("div",null,"animal-events"), pager=buttons();
+    events.setAttribute("aria-live","polite");
+    const groups={all:"全部",life:"救助与状态",health:"医疗养护",adoption:"领养与家访",follow:"回访"};
+    for (const [key,label] of Object.entries(groups)) {
+      const button=action(label,()=>load(key,1));
+      button.dataset.kind=key;
+      filters.append(button);
+    }
+    dialog.append(top,filters,events,pager);
+    document.body.append(dialog);
+    dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+    dialog.showModal();
+    let request=0;
+    async function load(kind,number) {
+      const revision=++request;
+      for (const button of filters.children) button.setAttribute("aria-pressed",button.dataset.kind===kind);
+      events.replaceChildren(text("p","正在查询…"));
+      pager.replaceChildren();
+      try {
+        const data=await api("/api/admin/animals/"+item.id+"/timeline?"+param({kind,page:number}));
+        if (revision!==request || !dialog.open) return;
+        events.replaceChildren();
+        if (!data.items.length) events.append(text("p","该分类暂无记录。"));
+        for (const row of data.items) {
+          const entry=text("article"), info=text("div");
+          entry.dataset.kind=row.kind;
+          const time=text("time",date(row.event_at).slice(0,10));
+          time.dateTime=String(row.event_at);
+          time.title=date(row.event_at);
+          info.append(text("strong",row.title));
+          if (row.source_type==="follow") {
+            info.append(link("查看回访","/adoption-admin.html?tab=follows&follow="+row.source_id));
+          } else if (row.application_id && ["relation","application"].includes(row.source_type)) {
+            info.append(link(row.source_type==="relation"?"查看领养人资料":"查看申请",
+              "/adoption-admin.html?tab=applications&application="+row.application_id));
+          }
+          if (row.detail) info.append(text("p",row.detail));
+          entry.append(time,info);
+          events.append(entry);
+        }
+        events.scrollTop=0;
+        pager.append(text("span","按时间从新到旧 · 第 "+number+" 页"));
+        if (number>1) pager.append(action("上一页",()=>load(kind,number-1)));
+        if (data.hasMore) pager.append(action("下一页",()=>load(kind,number+1)));
+      } catch (error) {
+        if (revision===request) events.replaceChildren(text("p",error.message,"queue-error"),
+          action("重新加载",()=>load(kind,number)));
+      }
+    }
+    return load("all",1);
+  }
+
   async function archivesScreen(host,selected) {
     const list=panel(host);
     const extra=text("div",null,"subsection");
     extra.id="archive-detail";
+    function archiveActions(id) {
+      const view=action("查看档案",()=>show(id));
+      return canTrace ? buttons(historyButton(id),view) : view;
+    }
     const load=records(list,archivePath,["动物编号","名称","种类","品种","状态","操作"],row=>
-      [row.animalNo,row.animalName,row.species,row.breed,status(life[row.status]),action("查看档案",()=>show(row.id))],
+      [row.animalNo,row.animalName,row.species,row.breed,status(life[row.status]),archiveActions(row.id)],
       [{name:"q",label:"编号或名称"},{name:"species",label:"种类",options:[["","全部"],...species]},
         {name:"breed",label:"品种",options:[["","全部"],...breeds]},
         {name:"status",label:"生命周期",options:[["","全部"],...life.map((label,i)=>[i,label])]},
         {name:"rescueFrom",label:"救助日期起",type:"date"},{name:"rescueTo",label:"救助日期止",type:"date"}]);
     host.append(extra);
-    if (selected.id) await show(selected.id);
+    if (selected.id && selected.timeline && canTrace) await showTimeline(await api(archivePath+"/"+selected.id));
+    else if (selected.id) await show(selected.id);
 
     async function show(id) {
       const item=await api(archivePath+"/"+id);
@@ -295,6 +367,7 @@ async function animalWorkbench(session) {
         ["性别",gender[item.gender]],["预估月龄",item.estimatedAgeMonths],["救助时间",date(item.rescueTime)],
         ["救助地点",item.rescueLocation],["初始健康情况",item.healthDescription],["性格",item.personality],["生命周期",life[item.status]]]);
       const controls=[];
+      if (canTrace) controls.push(historyButton(id));
       if (has("care:create")) controls.push(action("录入养护",()=>open("care-form",{animalId:id})));
       if (has("medical:submit")) controls.push(action("提交医疗",()=>open("medical-form",{animalId:id})));
       if (manager) {
@@ -396,8 +469,8 @@ async function animalWorkbench(session) {
 
   const requestedAnimal = routeOptions().get("animal");
   await open(routeOptions().get("tab") || "archives",requestedAnimal && /^[1-9][0-9]*$/.test(requestedAnimal)
-    ? {id:Number(requestedAnimal)} : {});
-  if (requestedAnimal) find("#archive-detail")?.scrollIntoView({block:"start"});
+    ? {id:Number(requestedAnimal),timeline:routeOptions().get("timeline")==="1"} : {});
+  if (requestedAnimal && !find(".animal-timeline")) find("#archive-detail")?.scrollIntoView({block:"start"});
 }
 
 (async () => {

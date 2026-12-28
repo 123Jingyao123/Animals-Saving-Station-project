@@ -218,7 +218,7 @@ async function adoptionConsole(session,manager) {
     nav.append(button);
   }
 
-  function appList(host) {
+  async function appList(host) {
     const list=panel(host);
     const detail=text("div",null,"subsection");
     detail.id="admin-application";
@@ -228,6 +228,8 @@ async function adoptionConsole(session,manager) {
        ...(has("adoption:home-visit:assign") ? [{name:"unassigned",label:"家访分配",options:[["","全部"],["true","仅待首次分配"]]}] : [])],
       {status:selectedOption("status",appStates.map((_,index)=>String(index))),unassigned:selectedOption("unassigned",["true"])});
     host.append(detail);
+    const requested=routeOptions().get("application");
+    if (requested && /^[1-9][0-9]*$/.test(requested)) await show(Number(requested));
     async function show(id) {
       const item=await api(adAdmin+"/applications/"+id);
       detail.replaceChildren();
@@ -425,6 +427,7 @@ async function adoptionConsole(session,manager) {
     });
   }
   await open(manager && routeOptions().has("incident") ? "incident" : routeOptions().get("tab") || allowed[0][0]);
+  if (routeOptions().has("application")) find("#admin-application")?.scrollIntoView({block:"start"});
   if (routeOptions().has("follow")) find("#adoption-task-detail")?.scrollIntoView({block:"start"});
 }
 

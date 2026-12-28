@@ -187,3 +187,29 @@ dialog .message { position: static; margin: 0; box-shadow: none; }
   .panel { padding: 15px; }
 }
 
+
+.animal-timeline { width:min(780px,96vw); max-height:92dvh; padding:0; border:none; border-radius:16px; color:var(--ink); }
+.animal-timeline[open] { display:flex; flex-direction:column; }
+.animal-timeline::backdrop { background:#102d24a6; }
+.animal-timeline header { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:18px 22px; background:#eff4eb; }
+.animal-timeline h2 { font-size:21px; margin:0 0 5px; }
+.animal-timeline p, .animal-timeline time, .animal-timeline > .actions:last-child { color:var(--muted); font-size:13px; }
+.animal-timeline > .actions { padding:12px 22px; gap:6px; }
+.animal-timeline > .actions:last-child { border-top:1px solid var(--line); justify-content:flex-end; }
+.animal-timeline > .actions:last-child span { margin-right:auto; }
+.animal-timeline button[aria-pressed=true] { color:white; background:var(--green); }
+.animal-events { overflow:auto; padding:0 22px; overscroll-behavior:contain; min-height:65px; }
+.animal-events article { display:grid; grid-template-columns:100px 1fr; font-size:15px; --marker:#537e65; }
+.animal-events [data-kind=health] { --marker:#2e8085; }
+.animal-events [data-kind=adoption] { --marker:#b17a2c; }
+.animal-events article > div { position:relative; padding:9px 0 10px 20px; border-left:2px solid var(--line); overflow-wrap:anywhere; }
+.animal-events article > div::before { content:""; position:absolute; top:14px; left:-8px; width:10px; height:10px; background:var(--marker); border-radius:50%; border:2px solid white; }
+.animal-events time { padding-top:11px; font-variant-numeric:tabular-nums; }
+.animal-events article a { margin-left:14px; font-size:13px; white-space:nowrap; }
+.animal-events p { margin-top:4px; line-height:1.6; }
+@media(max-width:560px) {
+  .animal-timeline header, .animal-timeline > .actions, .animal-events { padding-inline:12px; }
+  .animal-timeline .button { padding:5px 7px; font-size:12px; }
+  .animal-events article { grid-template-columns:86px 1fr; }
+  .animal-events article > div { padding-left:12px; }
+}
