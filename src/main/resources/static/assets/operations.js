@@ -3,20 +3,29 @@
 const operations = "/api/admin/operations";
 const reportNames = {rescue:"救助统计",adoption:"领养转化",consumption:"物资消耗",donation:"捐赠汇总",volunteer:"志愿者工时"};
 
+function serviceDuration(minutes) {
+  const h = Math.floor(minutes/60), m = minutes%60;
+  return [h && h+" 小时", (m || !h) && m+" 分钟"].filter(Boolean).join(" ");
+}
+
 async function operationsCards(host) {
   const value = await api(operations+"/overview");
   const fields = [
-    ["在救动物",value.in_care],["累计救助",value.rescued],["累计领养动物",value.adopted],
-    ["领养转化率",value.rate == null ? "—" : value.rate+"%"],["本月新增救助",value.monthly],
+    ["在救动物",value.in_care],["本月新增救助",value.monthly],["累计救助",value.rescued],
+    ["累计领养动物",value.adopted],["领养转化率",value.rate == null ? "—" : value.rate+"%"],
     ["启用物资品种",value.materials],["低库存品种",value.low_stock],
-    ["志愿服务累计",Math.floor(value.service_minutes/60)+" 小时 "+value.service_minutes%60+" 分钟"],
-    ["实际到账善款",Number(value.funds).toFixed(2)+" 元"]
+    ["志愿服务累计",serviceDuration(value.service_minutes)],["实际到账善款",Number(value.funds).toFixed(2)+" 元"]
   ];
   const section = v2Section("运营指标",host);
-  const grid = text("div",null,"v2-grid");
+  section.classList.add("ops-metrics");
+  if (page==="operations") section.firstChild.className="sr-only";
+  const grid = text("div",null,"ops-grid");
   for (const [label,amount] of fields) {
-    const card = text("div",null,"queue-card");
-    card.append(text("span",label),text("strong",amount,"v2-metric"));
+    if (String(amount).length>10) grid.classList.add("ops-long");
+    const card = text("div");
+    const number = text("strong",amount,"v2-metric");
+    if (label==="低库存品种" && Number(amount)>0) number.classList.add("ops-warning");
+    card.append(text("span",label),number);
     grid.append(card);
   }
   section.append(grid);
@@ -24,47 +33,61 @@ async function operationsCards(host) {
   return value;
 }
 
+function monthlyTable(series) {
+  const box=text("div",null,"ops-table");
+  const grid=text("table");
+  grid.setAttribute("aria-label","月度运营趋势");
+  const head=grid.createTHead().insertRow(), body=grid.createTBody();
+  for (const name of ["月份","新增救助","首次领养","批次转化率","志愿服务","到账善款（元）"]) {
+    head.append(Object.assign(text("th",name),{scope:"col"}));
+  }
+  const peak=Math.max(1,...series.flatMap(row=>row.slice(1,3)));
+  for (const [month,rescue,adopt,rate,minutes,amount] of series) {
+    const row=body.insertRow();
+    row.append(Object.assign(text("th",month),{scope:"row"}));
+    for (const value of [rescue,adopt]) {
+      const cell=row.insertCell();
+      cell.textContent=value;
+      cell.style.setProperty("--share",100*value/peak+"%");
+    }
+    row.append(text("td",rate==null?"—":rate+"%"),text("td",serviceDuration(minutes)),text("td",amount.toFixed(2)));
+  }
+  box.append(grid);
+  return box;
+}
+
+function statusOverview(value) {
+  const box=text("section",null,"ops-box");
+  const bar=text("div",null,"ops-bar"), list=text("div",null,"ops-states");
+  for (const [name,n,color] of [["救助救治中",value.treating,"#b97628"],["待领养",value.available,"#679a91"],
+      ["已领养",value.adopted_state,"#285b46"],["离世",value.deceased,"#939f9a"]]) {
+    const part=text("span"), item=text("div");
+    part.style.flex=n; part.style.background=color;
+    item.style.setProperty("--dot",color);
+    item.append(text("span",name),text("strong",n));
+    bar.append(part); list.append(item);
+  }
+  box.append(text("h3","当前动物状态"),bar,list);
+  return box;
+}
+
 async function operationsPage() {
-  const value = await operationsCards(find("#v2-content"));
-  const trend = v2Section("运营趋势");
-  const charts = text("div",null,"v2-grid v2-trends");
-  function bars(host, label, rows, suffix = "") {
-    const box = text("section",null,"v2-section");
-    box.append(text("h3",label));
-    const max = suffix==="%" ? 100 : Math.max(1,...rows.map(([,amount]) => amount ?? 0));
-    const chart = text("div",null,"v2-bars");
-    chart.setAttribute("role","list");
-    chart.setAttribute("aria-label",label);
-    for (const [name,amount] of rows) {
-      const row = text("div",null,"v2-bar-column");
-      row.setAttribute("role","listitem");
-      row.setAttribute("aria-label",name+"："+(amount==null ? "无数据" : amount+suffix));
-      const track=text("div",null,"v2-bar-track"), fill=text("div",null,"v2-bar-fill");
-      fill.style.height=(Math.max(0,Number(amount)||0)/max*100)+"%";
-      fill.setAttribute("aria-hidden","true"); track.append(fill);
-      row.append(text("strong",amount==null ? "—" : amount+suffix),track,text("span",name));
-      chart.append(row);
-    }
-    box.append(chart);
-    if (!rows.length) box.append(text("p","所选期间暂无记录。"));
-    host.append(box);
-  }
-  function months(rows,field) {
-    const counts = new Map();
-    for (const row of rows) {
-      const month = String(row.day).slice(0,7);
-      counts.set(month,(counts.get(month) ?? 0)+Number(row[field] ?? 0));
-    }
-    return Array.from(counts,([month,amount]) => [month,Math.round(amount*1000)/1000]);
-  }
-  const now = new Date();
-  const today = new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+  const host=find("#v2-content"), header=text("div",null,"ops-heading");
+  const overview=text("div"), tabs=buttons();
+  host.prepend(header);
+  header.append(find("h1",host),tabs);
+  host.append(overview);
+  const value = await operationsCards(overview);
+  const trend = v2Section("运营趋势",overview);
+  trend.classList.add("ops-trend");
+  trend.firstChild.className="sr-only";
+  const charts = text("div",null,"ops-content");
+  const today = v2Today();
   const previous = new Date(today+"T12:00:00Z");
   previous.setUTCDate(1);
   previous.setUTCMonth(previous.getUTCMonth()-5);
   const dateSpec = [{name:"from",label:"开始日期",type:"date",required:true},{name:"through",label:"结束日期",type:"date",required:true}];
   const trendFilter = v2Filter(trend,dateSpec,{from:previous.toISOString().slice(0,10),through:today},loadTrends);
-  trend.append(text("p","按北京时间统计；空白月份显示为0，转化率无救助样本时显示 —。当前动物状态和库存预警不受趋势日期筛选影响。","v2-muted"));
   const trendLoader=v2Loader(charts);
   function quickDates(form,load) {
     const controls=buttons();
@@ -74,7 +97,7 @@ async function operationsPage() {
       form.elements.namedItem("through").value=v2Today();
       return load();
     }));
-    form.after(controls);
+    if (form===trendFilter) form.append(controls); else form.after(controls);
   }
   quickDates(trendFilter,loadTrends);
   trend.append(charts);
@@ -87,33 +110,46 @@ async function operationsPage() {
       api(operations+"/reports/adoption?"+query),api(operations+"/reports/consumption?"+query),
       api(operations+"/reports/donation?"+query),api(operations+"/reports/volunteer?"+query)
     ]),([rescue,adoption,conversion,stock,donation,volunteer]) => {
-    charts.replaceChildren();
-    bars(charts,"救助趋势",monthly(rescue.rows,"quantity"));
-    bars(charts,"当前动物生命周期",[
-      ["救助救治中",value.treating],["待领养",value.available],["已领养",value.adopted_state],["离世",value.deceased]
-    ]);
-    bars(charts,"首次领养趋势",monthly(adoption,"first_adoptions"));
-    const cohort = new Map(monthly(conversion.rows,"adopted"));
-    bars(charts,"救助批次领养转化率",monthly(conversion.rows,"rescued").map(([month,quantity]) =>
-      [month,quantity ? Math.round((cohort.get(month) ?? 0)*10000/quantity)/100 : null]),"%");
-    let consumed = new Map();
-    for (const row of stock.rows) {
-      const key = row.dimension+"（"+row.unit+"）";
-      consumed.set(key,(consumed.get(key) ?? 0)+Number(row.quantity));
-    }
-    consumed = Array.from(consumed,([key,amount]) => [key,Math.round(amount*1000)/1000]).slice(0,12);
-    const stockBox = text("section",null,"v2-section");
-    stockBox.append(text("h3","物资消耗与库存预警"),
-      link("当前低库存 "+value.low_stock+" 个品种","/stock-admin.html","button secondary"));
-    if (!consumed.length) stockBox.append(text("p","所选期间暂无正常领用。"));
-    for (const [name,amount] of consumed) stockBox.append(text("p",name+" · "+amount));
-    charts.append(stockBox);
-    bars(charts,"实际到账捐赠金额",months(donation.rows.filter(row => row.amount != null),"amount")," 元");
-    bars(charts,"志愿服务工时",monthly(volunteer.rows,"quantity")," 分钟");
+      const byMonth=(rows,key)=>new Map(monthly(rows,key));
+      const first=byMonth(adoption,"first_adoptions"), rescued=byMonth(conversion.rows,"rescued");
+      const adopted=byMonth(conversion.rows,"adopted"), funds=byMonth(donation.rows,"amount");
+      const minutes=byMonth(volunteer.rows,"quantity");
+      const series=monthly(rescue.rows,"quantity").map(([month,n])=>[
+        month,n,first.get(month),rescued.get(month) ? Math.round(adopted.get(month)*10000/rescued.get(month))/100 : null,
+        minutes.get(month),funds.get(month)
+      ]);
+      const left=text("section",null,"ops-box");
+      left.append(text("h3","月度运营趋势"),monthlyTable(series),
+        text("p","批次转化率按当月救助的动物统计，截止到所选结束日。无救助样本时显示 —。","v2-muted"));
+      const side=text("div",null,"ops-side"), stockBox=text("section",null,"ops-box");
+      const title=text("h3","物资消耗");
+      title.append(link("当前低库存 "+value.low_stock+" 种 →","/stock-admin.html"));
+      const consumed=new Map(), list=text("div",null,"ops-stock");
+      for (const row of stock.rows) {
+        const key=row.dimension+"（"+row.unit+"）";
+        consumed.set(key,(consumed.get(key) ?? 0)+Number(row.quantity));
+      }
+      if (!consumed.size) list.append(text("p","所选期间暂无领用。","v2-muted"));
+      for (const [name,n] of [...consumed].sort((a,b)=>b[1]-a[1])) {
+        const item=text("div");
+        item.append(text("span",name),text("strong",Math.round(n*1000)/1000));
+        list.append(item);
+      }
+      stockBox.append(title,list);
+      side.append(statusOverview(value),stockBox);
+      charts.replaceChildren(left,side);
     });
   }
 
   const reports = v2Section("五类统计报表");
+  function switchView(detail) {
+    reports.hidden=!detail;
+    overview.hidden=detail;
+    tabs.firstChild.setAttribute("aria-pressed",!detail);
+    tabs.lastChild.setAttribute("aria-pressed",detail);
+  }
+  tabs.append(action("运营总览",()=>switchView(false)),action("明细报表",()=>switchView(true)));
+  switchView(false);
   const filters = v2Filter(reports,[
     {name:"report",label:"报表",options:Object.entries(reportNames)},...dateSpec,
     {name:"dimension",label:"动物种类",options:[["","全部"]]},
